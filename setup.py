@@ -108,20 +108,28 @@ CUDA_SOURCES = [
 ]
 
 def build_on_hcu_platform():
-    from torch.utils.cpp_extension import BuildExtension, CUDAExtension
+    from torch.utils.cpp_extension import BuildExtension, CppExtension, include_paths, library_paths
 
     archs = os.environ.get("PYTORCH_ROCM_ARCH", "gfx936;gfx938").replace(" ", ";").split(";")
-    extension = CUDAExtension(
+    extension = CppExtension(
         name="deep_select.deep_select_hcu",
         sources=["csrc/api.cpp", "csrc/hcu_kernels/kernel.cu"],
         include_dirs=[str(Path(__file__).resolve().parent / path) for path in
-                      ("csrc", "csrc/3rdparty/kerutils/include")],
+                      ("csrc", "csrc/3rdparty/kerutils/include")] + include_paths(device_type="cuda"),
+        library_dirs=library_paths(device_type="cuda"),
+        libraries=["amdhip64", "c10_hip", "torch_hip"],
+        depends=[
+            "csrc/structs.h", "csrc/dispatch_utils.h", "csrc/hcu_kernels/kernel.h",
+            "csrc/hcu_kernels/common.cuh", "csrc/hcu_kernels/radix.cuh", "csrc/hcu_kernels/streaming.cuh",
+            "csrc/3rdparty/kerutils/include/kerutils/common/common.h",
+            "csrc/3rdparty/kerutils/include/kerutils/supplemental/torch_tensors.h",
+        ],
         define_macros=[("DEEP_SELECT_IS_BUILD_ON_HCU", "1"), ("KERUTILS_IS_BUILD_ON_HCU", "1")],
         extra_compile_args={"cxx": ["-O2"], "nvcc": ["-O3"] + [
             f"--offload-arch={arch}" for arch in archs if arch
         ]},
     )
-    return [extension], BuildExtension
+    return [extension], BuildExtension.with_options(use_ninja=False)
 
 
 def build_on_cuda_platform():
@@ -304,6 +312,10 @@ except Exception:
 
 if build_target_platform == kk.Platform.HCU:
     local_version = f"hcu.{git_rev}"
+    if git_rev != "unknown" and subprocess.run(
+        ["git", "diff", "--quiet", "HEAD", "--"], check=False
+    ).returncode == 1:
+        local_version += ".dirty"
 else:
     local_version = f"{git_rev}.{datetime.now():%Y%m%d.%H%M%S}"
 

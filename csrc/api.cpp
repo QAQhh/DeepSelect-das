@@ -32,6 +32,7 @@
 
 #elif defined(DEEP_SELECT_IS_BUILD_ON_HCU)
 
+#include <algorithm>
 #include <c10/core/DeviceGuard.h>
 #include <c10/hip/HIPStream.h>
 
@@ -254,7 +255,16 @@ void topk(
                 (!output_idx_offset || output_idx_offset->device() == input.device()), "all tensors must share one HCU");
     TORCH_CHECK(batch_size <= 1 || output_index.stride(0) >= topk, "overlapping output index rows");
     if (batch_size == 0) return;
-    topk_select_hcu::run_topk_select_kernel(args, value_t == at::kBFloat16, output_index_t == at::kLong);
+    const int part_size = topk <= 1024 ? 4096 : 4 * topk;
+    int parts = 0;
+    if (vocab_size >= std::max(65536, 32 * topk)) {
+        parts = batch_size > 16 ? 1 :
+            std::min<int64_t>({64, (vocab_size + part_size - 1) / part_size, 128 / batch_size});
+    }
+    at::Tensor partials;
+    if (parts > 1) partials = at::empty({batch_size, parts, topk}, input.options().dtype(at::kLong));
+    topk_select_hcu::run_topk_select_kernel(args, value_t == at::kBFloat16, output_index_t == at::kLong,
+        parts > 1 ? static_cast<uint64_t*>(partials.data_ptr()) : nullptr, parts);
     const auto error = hipGetLastError();
     TORCH_CHECK(error == hipSuccess, hipGetErrorString(error));
 #else

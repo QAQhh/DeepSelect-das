@@ -83,13 +83,24 @@ pip install -v .
 
 ### HCU
 
-The HCU backend implements row-wise radix selection for BF16 indexer scores
-and FP32 sampler scores. It uses HIP through DTK and the HIP build of PyTorch.
-Build a wheel containing device code for both gfx936 and gfx938:
+The HCU backend supports BF16 indexer scores and FP32 sampler scores with DTK
+and HIP-enabled PyTorch. For long rows it visits contiguous tiles in a permuted
+order, prefetches the next tile into registers, and compacts candidates in LDS
+using a running exact cutoff. Equal scores prefer the smaller original column.
+Small batches can split one row across blocks and merge the local TopK lists
+in a second kernel on the same stream. Each list stores at most K eight-byte
+entries. Short rows use the single-block radix path.
+
+Build as the checkout owner. On HIP-enabled PyTorch this command puts a wheel
+with both gfx936 and gfx938 device images in `dist/`.
 
 ```bash
-DEEP_SELECT_BUILD_TARGET_PLATFORM=HCU PYTORCH_ROCM_ARCH='gfx936;gfx938' python3 -m pip wheel --no-build-isolation --no-deps . -w dist
-python3 -m pip install dist/deep_select-*.whl
+python setup.py bdist_wheel
+```
+
+Install the new wheel by its exact filename and run the HCU tests:
+
+```bash
 repo_dir="$PWD"
 (cd /tmp && python3 -m pytest --import-mode=importlib "$repo_dir/tests/test_hcu.py")
 ```

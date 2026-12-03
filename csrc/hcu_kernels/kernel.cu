@@ -1,15 +1,9 @@
 #include "kernel.h"
 #include <hipcub/block/block_scan.hpp>
 
-namespace topk_select_hcu {
-constexpr int threads = 256;
+#include "streaming.cuh"
 
-template <class Word>
-__device__ uint32_t order_key(Word bits) {
-    constexpr uint32_t sign = uint32_t(1) << (8 * sizeof(Word) - 1);
-    if ((bits & (sign - 1)) == 0) return sign;
-    return Word(bits ^ ((bits & sign) ? Word(~0u) : Word(sign)));
-}
+namespace topk_select_hcu {
 
 template <class Word, class Index>
 __global__ void topk_kernel(TopkSelectArgs args) {
@@ -119,17 +113,25 @@ __global__ void topk_kernel(TopkSelectArgs args) {
 }
 
 template <class Word, class Index>
-void launch(const TopkSelectArgs& args) {
+void launch(const TopkSelectArgs& args, Entry* partials, int parts) {
+    if (parts) {
+        if (args.topk <= 128) launch_streaming<Word, Index, 2>(args, partials, parts);
+        else if (args.topk <= 512) launch_streaming<Word, Index, 4>(args, partials, parts);
+        else if (args.topk <= 1024) launch_streaming<Word, Index, 8>(args, partials, parts);
+        else if (args.topk <= 2048) launch_streaming<Word, Index, 16>(args, partials, parts);
+        else launch_streaming<Word, Index, 32>(args, partials, parts);
+        return;
+    }
     hipLaunchKernelGGL((topk_kernel<Word, Index>), dim3(args.batch_size), dim3(threads), 0, args.stream, args);
 }
 
-void run_topk_select_kernel(const TopkSelectArgs& args, bool bf16, bool index64) {
+void run_topk_select_kernel(const TopkSelectArgs& args, bool bf16, bool index64, uint64_t* partials, int parts) {
     if (bf16) {
-        if (index64) launch<uint16_t, int64_t>(args);
-        else launch<uint16_t, int32_t>(args);
+        if (index64) launch<uint16_t, int64_t>(args, partials, parts);
+        else launch<uint16_t, int32_t>(args, partials, parts);
     } else {
-        if (index64) launch<uint32_t, int64_t>(args);
-        else launch<uint32_t, int32_t>(args);
+        if (index64) launch<uint32_t, int64_t>(args, partials, parts);
+        else launch<uint32_t, int32_t>(args, partials, parts);
     }
 }
 }  // namespace topk_select_hcu
