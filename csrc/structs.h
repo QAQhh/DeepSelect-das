@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-#if defined(DEEP_SELECT_IS_BUILD_ON_CUDA) && defined(DEEP_SELECT_IS_BUILD_ON_ASCEND)
-#error "DEEP_SELECT_IS_BUILD_ON_CUDA and DEEP_SELECT_IS_BUILD_ON_ASCEND cannot both be defined"
+#if (defined(DEEP_SELECT_IS_BUILD_ON_CUDA) + defined(DEEP_SELECT_IS_BUILD_ON_ASCEND) + defined(DEEP_SELECT_IS_BUILD_ON_HCU)) != 1
+#error "Select exactly one DeepSelect build platform"
 #endif
 
 #if defined(DEEP_SELECT_IS_BUILD_ON_CUDA)
@@ -20,6 +20,17 @@ static constexpr uint32_t OUTPUT_STRIDE_ALIGNMENT_REQUIREMENT = 32; // In number
 static constexpr uint32_t MAX_INT_ADDITION_RANGE_BY_FP32_SIMULATION = 1u << 23;
 static constexpr uint32_t MAX_VOCAB_SIZE = 1u << 23;
 static_assert(MAX_VOCAB_SIZE <= MAX_INT_ADDITION_RANGE_BY_FP32_SIMULATION);
+
+#elif defined(DEEP_SELECT_IS_BUILD_ON_HCU)
+
+#include <hip/hip_runtime.h>
+
+#define TOPK_SELECT_GM
+using topk_select_stream_t = hipStream_t;
+
+static constexpr uint32_t INPUT_STRIDE_ALIGNMENT_REQUIREMENT = 32;
+static constexpr uint32_t OUTPUT_STRIDE_ALIGNMENT_REQUIREMENT = 32;
+static constexpr uint32_t MAX_VOCAB_SIZE = 1u << 23;
 
 #elif defined(DEEP_SELECT_IS_BUILD_ON_ASCEND)
 
@@ -41,8 +52,6 @@ static constexpr uint32_t OUTPUT_STRIDE_ALIGNMENT_REQUIREMENT = 32; // In number
 
 static constexpr uint32_t MAX_VOCAB_SIZE = 2 * 1024 * 1024;
 
-#else
-#error "Exactly one of DEEP_SELECT_IS_BUILD_ON_CUDA / DEEP_SELECT_IS_BUILD_ON_ASCEND must be defined"
 #endif
 
 struct TopkSelectArgs {

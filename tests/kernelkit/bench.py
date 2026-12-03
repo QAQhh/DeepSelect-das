@@ -246,7 +246,7 @@ def _bench_msprof(fn: Callable, num_tests: int = 30,
 def bench(fn: Callable, num_tests: int = 30,
           flush_l2: bool = True) -> BenchResult:
     current_platform = get_current_platform()
-    if current_platform == Platform.CUDA:
+    if current_platform in (Platform.CUDA, Platform.HCU):
         return _bench_kineto(fn, num_tests, flush_l2)
     elif current_platform == Platform.ASCEND:
         return _bench_msprof(fn, num_tests, flush_l2)
@@ -260,7 +260,7 @@ def bench_by_cuda_events(kernels: List[Callable], num_warmups_each: int, num_run
 @overload
 def bench_by_cuda_events(kernels: Callable, num_warmups_each: int, num_runs_each: int) -> float: ...
 
-@requires_platform(Platform.CUDA)
+@requires_platform([Platform.CUDA, Platform.HCU])
 def bench_by_cuda_events(kernels: Union[List[Callable], Callable], num_warmups_each: int = 10, num_runs_each: int = 30) -> Union[List[float], float]:
     buf_for_l2_clear = torch.empty(int(256e6//4), dtype=torch.int32, device='cuda')
 

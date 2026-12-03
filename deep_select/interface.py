@@ -10,11 +10,11 @@ from typing import Optional, Tuple
 _IS_ASCEND = os.path.exists("/dev/davinci_manager")
 
 def _import_backend():
-    name = "deep_select_npu" if _IS_ASCEND else "deep_select_cuda"
+    target = "ASCEND" if _IS_ASCEND else ("HCU" if torch.version.hip else "CUDA")
+    name = {"ASCEND": "deep_select_npu", "HCU": "deep_select_hcu", "CUDA": "deep_select_cuda"}[target]
     try:
         return importlib.import_module(f".{name}", __package__)
     except ImportError as e:
-        target = "ASCEND" if _IS_ASCEND else "CUDA"
         raise ImportError(
             f"DeepSelect: failed to load the backend `{__package__}.{name}`. "
             f"Build it with DEEP_SELECT_BUILD_TARGET_PLATFORM={target}."
@@ -66,7 +66,7 @@ def topk(
         idx_oob_fill_value: int. See comments above when end[i]-begin[i]<topk.
         return_value: bool. If False, only return indices without values to accelerate the kernel. The return value is still a Tuple, but the first element will be None.
         abort_when_nan_found: bool. When a NaN is found, if True, aborts the whole kernel; if False, writes 0x3F3F3F3F into the output. The NaN check itself is always enabled.
-                The exact fallback differs by backend: on CUDA only `output_idx[batch_idx][0]` is set, and rows whose length <= topk skip the check entirely;
+                The exact fallback differs by backend: on CUDA and HCU only `output_idx[batch_idx][0]` is set, and rows whose length <= topk skip the check entirely;
                 on Ascend the whole `output_idx[batch_idx]` row is filled with 0x3F3F3F3F, and short rows are checked as well.
 
     Return:

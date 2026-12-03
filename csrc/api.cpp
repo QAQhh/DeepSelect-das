@@ -30,8 +30,16 @@
 #include "ascend_kernels/bf16/kernel.h"
 #include "ascend_kernels/fp32/kernel.h"
 
+#elif defined(DEEP_SELECT_IS_BUILD_ON_HCU)
+
+#include <c10/core/DeviceGuard.h>
+#include <c10/hip/HIPStream.h>
+
+#include "kerutils/supplemental/torch_tensors.h"
+#include "hcu_kernels/kernel.h"
+
 #else
-#error "Exactly one of DEEP_SELECT_IS_BUILD_ON_CUDA / DEEP_SELECT_IS_BUILD_ON_ASCEND must be defined (see setup.py)"
+#error "Unsupported DeepSelect build platform (see setup.py)"
 #endif
 
 void topk(
@@ -99,10 +107,8 @@ void topk(
         int64_t cur_stride = tensor.stride(0);
         uint64_t itemsize = tensor.dtype().itemsize();
         TORCH_CHECK(cur_stride * itemsize % alignment_requirement_bytes == 0,
-            std::format("{}.stride(0) (currently {} numbers) must be a multiple of {} Bytes ({} numbers)",
-                tensor_name, cur_stride,
-                alignment_requirement_bytes, alignment_requirement_bytes / itemsize
-            )
+            tensor_name, ".stride(0) (currently ", cur_stride, " elements) must be a multiple of ",
+            alignment_requirement_bytes, " bytes (", alignment_requirement_bytes / itemsize, " elements)"
         );
     };
     check_dim0_stride("input", input, INPUT_STRIDE_ALIGNMENT_REQUIREMENT);
@@ -136,6 +142,10 @@ void topk(
     TORCH_CHECK(device_prop != nullptr);
     args.shared_memory_size_per_sm = device_prop->sharedMemPerBlockOptin;
     args.stream = at::cuda::getCurrentCUDAStream().stream();
+#elif defined(DEEP_SELECT_IS_BUILD_ON_HCU)
+    const c10::DeviceGuard guard(input.device());
+    args.stream = c10::hip::getCurrentHIPStream().stream();
+    args.value_oob_fill_bits = c10::BFloat16(value_oob_fill_value).x;
 #else
     // Ascend writes 16-bit bf16 lanes directly, so it takes the pre-rounded bit pattern.
     args.value_oob_fill_bits = c10::BFloat16(static_cast<float>(value_oob_fill_value)).x;
@@ -233,6 +243,20 @@ void topk(
             }
         });
     }
+#elif defined(DEEP_SELECT_IS_BUILD_ON_HCU)
+    TORCH_CHECK(value_t == at::kFloat || value_t == at::kBFloat16, "expected float32 or bfloat16 input");
+    TORCH_CHECK(output_index_t == at::kInt || output_index_t == at::kLong, "expected int32 or int64 indices");
+    TORCH_CHECK(!sorted_value || value_t == at::kFloat, "value sorting requires float32 input");
+    TORCH_CHECK(vocab_size < MAX_VOCAB_SIZE, "vocab_size must be < 2^23 on HCU");
+    TORCH_CHECK(output_index.device() == input.device() &&
+                (!output_value || output_value->device() == input.device()) &&
+                (!end || end->device() == input.device()) &&
+                (!output_idx_offset || output_idx_offset->device() == input.device()), "all tensors must share one HCU");
+    TORCH_CHECK(batch_size <= 1 || output_index.stride(0) >= topk, "overlapping output index rows");
+    if (batch_size == 0) return;
+    topk_select_hcu::run_topk_select_kernel(args, value_t == at::kBFloat16, output_index_t == at::kLong);
+    const auto error = hipGetLastError();
+    TORCH_CHECK(error == hipSuccess, hipGetErrorString(error));
 #else
     TORCH_CHECK(value_t == at::kBFloat16 || value_t == at::kFloat,
                 "input dtype must be bfloat16 or float32 on Ascend");

@@ -20,10 +20,8 @@ namespace ku = kerutils;
 #endif
 #endif
 
-#ifndef KERUTILS_IS_BUILD_ON_CUDA
-#ifndef KERUTILS_IS_BUILD_ON_ASCEND
-#error "Neither KERUTILS_IS_BUILD_ON_CUDA and KERUTILS_IS_BUILD_ON_ASCEND is defined!"
-#endif
+#if !defined(KERUTILS_IS_BUILD_ON_CUDA) && !defined(KERUTILS_IS_BUILD_ON_ASCEND) && !defined(KERUTILS_IS_BUILD_ON_HCU)
+#error "No kerutils build platform selected"
 #endif
 
 namespace kerutils {

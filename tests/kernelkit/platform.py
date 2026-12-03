@@ -3,9 +3,12 @@ import functools
 import subprocess
 import os
 
+import torch
+
 
 class Platform(enum.Enum):
     CUDA = "CUDA"
+    HCU = "HCU"
     ASCEND = "ASCEND"
     CPU_ONLY = "CPU_ONLY"
 
@@ -17,6 +20,8 @@ def get_current_platform() -> Platform:
     """
     if os.path.exists("/dev/davinci_manager"):
         return Platform.ASCEND
+    if torch.version.hip:
+        return Platform.HCU
     output = subprocess.check_output(["lspci"], text=True)
     if "3D controller: NVIDIA Corporation Device" in output:
         return Platform.CUDA

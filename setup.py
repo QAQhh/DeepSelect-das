@@ -107,6 +107,23 @@ CUDA_SOURCES = [
 
 ]
 
+def build_on_hcu_platform():
+    from torch.utils.cpp_extension import BuildExtension, CUDAExtension
+
+    archs = os.environ.get("PYTORCH_ROCM_ARCH", "gfx936;gfx938").replace(" ", ";").split(";")
+    extension = CUDAExtension(
+        name="deep_select.deep_select_hcu",
+        sources=["csrc/api.cpp", "csrc/hcu_kernels/kernel.cu"],
+        include_dirs=[str(Path(__file__).resolve().parent / path) for path in
+                      ("csrc", "csrc/3rdparty/kerutils/include")],
+        define_macros=[("DEEP_SELECT_IS_BUILD_ON_HCU", "1"), ("KERUTILS_IS_BUILD_ON_HCU", "1")],
+        extra_compile_args={"cxx": ["-O2"], "nvcc": ["-O3"] + [
+            f"--offload-arch={arch}" for arch in archs if arch
+        ]},
+    )
+    return [extension], BuildExtension
+
+
 def build_on_cuda_platform():
     from torch.utils.cpp_extension import BuildExtension, CUDAExtension, CUDA_HOME
 
@@ -269,6 +286,7 @@ overrided_platform = os.environ.get('DEEP_SELECT_BUILD_TARGET_PLATFORM', None)
 if overrided_platform is not None:
     overrided_platform_dict = {
         'CUDA': kk.Platform.CUDA,
+        'HCU': kk.Platform.HCU,
         'ASCEND': kk.Platform.ASCEND,
     }
     if overrided_platform not in overrided_platform_dict:
@@ -284,10 +302,15 @@ except Exception:
     # a valid PEP 440 local version in that case.
     git_rev = "unknown"
 
-datetime_rev = datetime.now().strftime("%Y%m%d.%H%M%S")
+if build_target_platform == kk.Platform.HCU:
+    local_version = f"hcu.{git_rev}"
+else:
+    local_version = f"{git_rev}.{datetime.now():%Y%m%d.%H%M%S}"
 
 if build_target_platform == kk.Platform.CUDA:
     ext_modules, build_ext = build_on_cuda_platform()
+elif build_target_platform == kk.Platform.HCU:
+    ext_modules, build_ext = build_on_hcu_platform()
 elif build_target_platform == kk.Platform.ASCEND:
     ext_modules, build_ext = build_on_ascend_platform()
 else:
@@ -296,7 +319,7 @@ else:
 
 setup(
     name="deep_select",
-    version=f"{__version__}+{git_rev}.{datetime_rev}",
+    version=f"{__version__}+{local_version}",
     packages=find_packages(include=['deep_select']),
     ext_modules=ext_modules,
     cmdclass={"build_ext": build_ext},

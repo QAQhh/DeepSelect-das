@@ -4,6 +4,10 @@ DeepSelect is a high performance implementation of the TopK kernel used in DeepS
 
 DeepSelect 是为 DeepSeek 稀疏注意力（DeepSeek Sparse Attention, DSA）和采样器（Sampler）定制的高性能 TopK 算子，支持 NVIDIA CUDA 平台与华为昇腾（Ascend）平台。与原生 `torch.topk` 相比，它可实现 2～20 倍的加速。
 
+This fork also provides an [HCU backend](#hcu) for gfx936 and gfx938.
+
+本分支增加了 HCU 后端，支持 gfx936 和 gfx938，沿用相同的 Python 接口。
+
 ## News
 
 - 2026.11.26: We've released DeepSelect v1.1.0: Add `float32` TopK on Huawei Ascend NPU
@@ -76,6 +80,26 @@ cd DeepSelect
 git submodule update --init --recursive
 pip install -v .
 ```
+
+### HCU
+
+The HCU backend implements row-wise radix selection for BF16 indexer scores
+and FP32 sampler scores. It uses HIP through DTK and the HIP build of PyTorch.
+Build a wheel containing device code for both gfx936 and gfx938:
+
+```bash
+DEEP_SELECT_BUILD_TARGET_PLATFORM=HCU PYTORCH_ROCM_ARCH='gfx936;gfx938' python3 -m pip wheel --no-build-isolation --no-deps . -w dist
+python3 -m pip install dist/deep_select-*.whl
+repo_dir="$PWD"
+(cd /tmp && python3 -m pytest --import-mode=importlib "$repo_dir/tests/test_hcu.py")
+```
+
+Run the tests against the installed wheel from outside the source tree, or
+build the extension in place for source-tree development. HCU input and output
+row strides are aligned to 32 bytes. Both index dtypes, per-row lengths and
+offsets, index sorting, and indices-only output are supported. Value sorting
+requires FP32. NaN reporting follows the CUDA convention for short rows and
+the first output index. Performance measurements above are specific to their listed platforms.
 
 ## Usage
 
