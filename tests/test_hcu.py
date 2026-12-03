@@ -167,3 +167,99 @@ def test_permuted_tiles_and_unaligned_input(rows, width, k):
         ref = torch.argsort(valid.float(), descending=True, stable=True)[:k].sort().values
         assert torch.equal(idx[i].cpu(), ref)
         assert torch.equal(values[i].cpu().view(torch.int16), valid[ref].view(torch.int16))
+
+
+@pytest.mark.parametrize("dtype,k,sorted_value", [
+    (torch.bfloat16, 513, False), (torch.float32, 129, True),
+    (torch.float32, 4096, False),
+])
+def test_cluster_publication_and_tile_order(dtype, k, sorted_value):
+    import deep_select
+
+    n = 590353
+    stride = (n + 15) // 16 * 16
+    gen = torch.Generator().manual_seed(k)
+    streams = [torch.cuda.Stream(), torch.cuda.Stream()]
+    scores = torch.randint(-64, 64, (2, stride), generator=gen).to(dtype)
+    scores[:, 0::512] = float("inf")
+    scores[:, 1::512] = -0.0
+    scores[:, 2::512] = 0.0
+    for iteration in range(3):
+        results = []
+        for stream, shift in zip(streams, [0, 997]):
+            x = scores.roll(shift + iteration * 237, dims=1)
+            lengths = [n - 257 * iteration, k + 1 if shift else n - 40000]
+            with torch.cuda.stream(stream):
+                device_x = x.cuda()[:, :n]
+                end = torch.tensor(lengths, device="cuda", dtype=torch.int32)
+                v, idx = deep_select.topk(device_x, k, end=end, sorted=sorted_value,
+                                          sorted_index=not sorted_value, indices_type=torch.int32)
+            results.append((x, lengths, v, idx))
+        for stream, (x, lengths, values, indices) in zip(streams, results):
+            stream.synchronize()
+            for row, length in enumerate(lengths):
+                ref = torch.argsort(x[row, :length].float(), descending=True, stable=True)[:k]
+                if not sorted_value:
+                    ref = ref.sort().values
+                assert torch.equal(indices[row].cpu().long(), ref)
+                bits = torch.int16 if dtype == torch.bfloat16 else torch.int32
+                assert torch.equal(values[row].cpu().view(bits), x[row, ref].view(bits))
+
+
+def test_multiple_waves_and_short_nan_payloads():
+    import deep_select
+
+    rows = torch.cuda.get_device_properties(0).multi_processor_count + 1
+    width, k = 4096, 511
+    x = torch.arange(width, dtype=torch.float32).repeat(rows, 1)
+    x[:, 0] = -0.0
+    x[:, 1] = 0.0
+    x[:, 2] = float("nan")
+    end = torch.full((rows,), width, dtype=torch.int32)
+    end[::3] = 2
+    end[1::3] = 3
+    v, idx = deep_select.topk(x.cuda(), k, end=end.cuda(), sorted=True, abort_when_nan_found=False)
+    assert (idx[2::3, 0] == 0x3f3f3f3f).all()
+    assert idx[0, :2].tolist() == [0, 1]
+    assert idx[1, :3].tolist() == [2, 0, 1]
+    assert torch.equal(v[1, :3].cpu().view(torch.int32), x[1, [2, 0, 1]].view(torch.int32))
+
+
+def test_largest_column_and_entire_pivot_bucket():
+    import deep_select
+
+    width, k = (1 << 23) - 1, 2048
+    x = torch.full((1, width + 1), -float("inf"), dtype=torch.bfloat16, device="cuda")
+    x[:, :4096:2] = -0.0
+    x[:, width - 1] = float("inf")
+    values, idx = deep_select.topk(x[:, :width], k, sorted_index=True, indices_type=torch.int32)
+    assert idx[0].tolist() == list(range(0, 4094, 2)) + [width - 1]
+    assert values[0, :-1].view(torch.int16).eq(-32768).all()
+    assert torch.isposinf(values[0, -1])
+    x[:, width - 1] = -float("inf")
+    _, idx = deep_select.topk(x[:, :width], k, sorted_index=True, indices_type=torch.int32)
+    assert idx[0].tolist() == list(range(0, 4096, 2))
+
+
+@pytest.mark.parametrize("dtype,k,rows,width", [
+    (torch.bfloat16, 31, None, 4097),
+    (torch.float32, 2048, 2, 16391),
+    (torch.bfloat16, 4096, 2, 65535),
+])
+def test_multiwave_and_dense_selection(dtype, k, rows, width):
+    import deep_select
+
+    if rows is None:
+        rows = torch.cuda.get_device_properties(0).multi_processor_count + 1
+    stride = (width + 15) // 16 * 16
+    scores = torch.randint(-17, 18, (rows, stride), generator=torch.Generator().manual_seed(k)).to(dtype)
+    scores[:, 9::37] = -0.0
+    x = scores.cuda()[:, :width]
+    lengths = torch.tensor([width - i % 7 for i in range(rows)], dtype=torch.int32)
+    values, indices = deep_select.topk(x, k, end=lengths.cuda(), sorted_index=True, indices_type=torch.int32)
+    values, indices = values.cpu(), indices.cpu()
+    bits = torch.int16 if dtype == torch.bfloat16 else torch.int32
+    for row, end in enumerate(lengths.tolist()):
+        ref = torch.argsort(scores[row, :end].float(), stable=True, descending=True)[:k].sort().values
+        assert torch.equal(indices[row].long(), ref)
+        assert torch.equal(values[row].view(bits), scores[row, ref].view(bits))

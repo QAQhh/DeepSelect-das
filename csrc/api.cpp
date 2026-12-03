@@ -33,11 +33,12 @@
 #elif defined(DEEP_SELECT_IS_BUILD_ON_HCU)
 
 #include <algorithm>
+#include <ATen/hip/HIPContextLight.h>
 #include <c10/core/DeviceGuard.h>
 #include <c10/hip/HIPStream.h>
 
 #include "kerutils/supplemental/torch_tensors.h"
-#include "hcu_kernels/kernel.h"
+#include "hcu_kernels/topk_select_hcu.h"
 
 #else
 #error "Unsupported DeepSelect build platform (see setup.py)"
@@ -255,16 +256,23 @@ void topk(
                 (!output_idx_offset || output_idx_offset->device() == input.device()), "all tensors must share one HCU");
     TORCH_CHECK(batch_size <= 1 || output_index.stride(0) >= topk, "overlapping output index rows");
     if (batch_size == 0) return;
+    const int cus = at::cuda::getDeviceProperties(input.get_device())->multiProcessorCount;
     const int part_size = topk <= 1024 ? 4096 : 4 * topk;
-    int parts = 0;
-    if (vocab_size >= std::max(65536, 32 * topk)) {
-        parts = batch_size > 16 ? 1 :
-            std::min<int64_t>({64, (vocab_size + part_size - 1) / part_size, 128 / batch_size});
+    int parts = 1;
+    if (batch_size <= 16 && vocab_size >= std::max(65536, 32 * topk)) {
+        parts = std::min<int64_t>({64, (vocab_size + part_size - 1) / part_size,
+                                   std::max<int64_t>(1, cus / batch_size)});
     }
-    at::Tensor partials;
-    if (parts > 1) partials = at::empty({batch_size, parts, topk}, input.options().dtype(at::kLong));
+    using topk_select_hcu::ClusterState;
+    at::Tensor lists, state;
+    if (parts > 1) {
+        lists = at::empty({batch_size * parts * topk * (input.element_size() + 4)},
+                          input.options().dtype(at::kByte));
+        state = at::zeros({batch_size * int64_t(sizeof(ClusterState))}, input.options().dtype(at::kByte));
+    }
     topk_select_hcu::run_topk_select_kernel(args, value_t == at::kBFloat16, output_index_t == at::kLong,
-        parts > 1 ? static_cast<uint64_t*>(partials.data_ptr()) : nullptr, parts);
+        parts > 1 ? lists.data_ptr() : nullptr, parts > 1 ? static_cast<ClusterState*>(state.data_ptr()) : nullptr,
+        parts, batch_size <= cus);
     const auto error = hipGetLastError();
     TORCH_CHECK(error == hipSuccess, hipGetErrorString(error));
 #else

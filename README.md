@@ -83,13 +83,26 @@ pip install -v .
 
 ### HCU
 
-The HCU backend supports BF16 indexer scores and FP32 sampler scores with DTK
-and HIP-enabled PyTorch. For long rows it visits contiguous tiles in a permuted
-order, prefetches the next tile into registers, and compacts candidates in LDS
-using a running exact cutoff. Equal scores prefer the smaller original column.
-Small batches can split one row across blocks and merge the local TopK lists
-in a second kernel on the same stream. Each list stores at most K eight-byte
-entries. Short rows use the single-block radix path.
+The HCU backend supports BF16 indexer scores and FP32 sampler scores on
+HIP-enabled PyTorch. The streaming kernel lives in
+[`topk_select_hcu.cu`](csrc/hcu_kernels/topk_select_hcu.cu). Its selection and
+output contracts follow the CUDA BF16, FP32 and cluster implementations.
+
+| CUDA optimization | HCU implementation |
+| --- | --- |
+| Permuted tile traversal and a running cutoff | Visit the tail early and permute full tiles to establish the cutoff. Keep candidates in LDS and compact them in place. Small initial windows stay in column order. |
+| TMA prefetch, circular buffers and shared-memory swizzle | Load aligned 128-bit vectors through a subset of the workgroup, prefetch ahead in registers, and publish to rotating XOR-swizzled LDS slots. Masked loads handle unaligned tails. This software pipeline uses wave/workgroup synchronization. |
+| Packed BF16 comparisons and FP32 bitwise ranking | Use ordered score bits, two-lane BF16 comparisons and wave64 ballots, shuffles and population counts. Preserve original column order at a tied cutoff and preserve signed zero in returned values. |
+| Streaming histogram and radix reconstruction | Accumulate the high digit while appending survivors, then refine 8 bits per pass. Wave64 scans the 256 bins. BF16 takes up to two score digits and FP32 up to four, with early exit for exact bucket counts. Refine column bits only at a split score. Short dense large-K rows can use direct radix selection. |
+| Parallel long-row cluster with staged score/index publication | Split rows among workgroups. Publish compact score and column planes separately in device memory. The last score publisher selects the pivot. The last completion of both the pivot and the columns emits the row. Device-scope atomics and fences replace DSM and cluster barriers without spinning or launching a second selection kernel. |
+| Local-memory reuse and output ordering | Reuse dynamic LDS across selection and the requested epilogue. Restore index order from contiguous runs within tiles. FP32 value ordering uses hipCUB block radix sort with retained column tie breaks. Vector stores handle indices, optional values and fill. |
+| Shape and occupancy specialization | Dispatch on score/index type, K tier, number of rows and device CU count. Short rows bypass selection. Workgroup size and buffering depth target wave64. |
+
+CUDA PTX instructions, TMA transaction barriers and cache eviction policies are
+architecture-specific. HCU uses HIP atomics, wave intrinsics and compiler
+non-temporal load/store hints. The two architectures have different cache
+behavior and instruction costs. For a split row the scratch payload is
+`parts * K * (sizeof(score) + 4)` bytes plus one 24-byte state per row.
 
 Build as the checkout owner. On HIP-enabled PyTorch this command puts a wheel
 with both gfx936 and gfx938 device images in `dist/`.

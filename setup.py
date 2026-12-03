@@ -113,13 +113,14 @@ def build_on_hcu_platform():
     archs = os.environ.get("PYTORCH_ROCM_ARCH", "gfx936;gfx938").replace(" ", ";").split(";")
     extension = CppExtension(
         name="deep_select.deep_select_hcu",
-        sources=["csrc/api.cpp", "csrc/hcu_kernels/kernel.cu"],
+        sources=["csrc/api.cpp", "csrc/hcu_kernels/topk_select_hcu.cu"],
         include_dirs=[str(Path(__file__).resolve().parent / path) for path in
                       ("csrc", "csrc/3rdparty/kerutils/include")] + include_paths(device_type="cuda"),
         library_dirs=library_paths(device_type="cuda"),
         libraries=["amdhip64", "c10_hip", "torch_hip"],
         depends=[
-            "csrc/structs.h", "csrc/dispatch_utils.h", "csrc/hcu_kernels/kernel.h",
+            "csrc/structs.h", "csrc/dispatch_utils.h", "csrc/hcu_kernels/topk_select_hcu.h",
+            "csrc/hcu_kernels/topk_epilogue.cuh", "csrc/hcu_kernels/staged_tiles.cuh",
             "csrc/hcu_kernels/common.cuh", "csrc/hcu_kernels/radix.cuh", "csrc/hcu_kernels/streaming.cuh",
             "csrc/3rdparty/kerutils/include/kerutils/common/common.h",
             "csrc/3rdparty/kerutils/include/kerutils/supplemental/torch_tensors.h",

@@ -3,7 +3,6 @@
 #include <cstdint>
 
 namespace topk_select_hcu {
-constexpr int threads = 256;
 
 template <class Word>
 __device__ uint32_t order_key(Word bits) {
