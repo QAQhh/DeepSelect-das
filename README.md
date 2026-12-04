@@ -8,6 +8,18 @@ This fork also provides an [HCU backend](#hcu) for gfx936 and gfx938.
 
 本分支增加了 HCU 后端，支持 gfx936 和 gfx938，沿用相同的 Python 接口。
 
+## HYGON Contributions
+
+Modified by Hygon Information Technology Co., Ltd.
+
+This fork is based on [DeepSelect](https://github.com/deepseek-ai/DeepSelect), branch `main`,
+at commit [`e90f113014a2b8ad49082ecc4829c4511b1e9c13`](https://github.com/deepseek-ai/DeepSelect/commit/e90f113014a2b8ad49082ecc4829c4511b1e9c13).
+The upstream project is distributed under the [MIT License](LICENSE).
+
+The HCU integration adds backend selection to the TopK dispatcher, HIP stream
+and device handling, wheel builds for gfx936 and gfx938, and HCU detection in
+the test harness.
+
 ## News
 
 - 2026.11.26: We've released DeepSelect v1.1.0: Add `float32` TopK on Huawei Ascend NPU
