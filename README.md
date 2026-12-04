@@ -17,8 +17,7 @@ at commit [`e90f113014a2b8ad49082ecc4829c4511b1e9c13`](https://github.com/deepse
 The upstream project is distributed under the [MIT License](LICENSE).
 
 The HCU integration adds backend selection to the TopK dispatcher, HIP stream
-and device handling, wheel builds for gfx936 and gfx938, and HCU detection in
-the test harness.
+and device handling, and wheel builds for hcu.
 
 ## News
 
