@@ -4,9 +4,9 @@ DeepSelect is a high performance implementation of the TopK kernel used in DeepS
 
 DeepSelect 是为 DeepSeek 稀疏注意力（DeepSeek Sparse Attention, DSA）和采样器（Sampler）定制的高性能 TopK 算子，支持 NVIDIA CUDA 平台与华为昇腾（Ascend）平台。与原生 `torch.topk` 相比，它可实现 2～20 倍的加速。
 
-This fork also provides an [HCU backend](#hcu) for gfx936 and gfx938.
+This repository also provides an [HCU backend](#hcu) for gfx936 and gfx938 with the same Python API.
 
-本分支增加了 HCU 后端，支持 gfx936 和 gfx938，沿用相同的 Python 接口。
+本仓库还提供适用于 gfx936 和 gfx938 的 [HCU 后端](#hcu)，沿用相同的 Python 接口。
 
 ## HYGON Contributions
 
